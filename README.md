@@ -1,8 +1,8 @@
 # Customs
 
 What crosses the Delta Sharing boundary, and who let it. One graph of catalogs, tables, policies, groups,
-shares and recipients, with posture rules and one-click fixes you can undo. All demo data is generated (no real data) and
-every object is named `pspd_demo_*`.
+shares and recipients, with posture rules and one-click fixes you can undo. It reads live Unity Catalog
+metadata as the signed-in viewer; it brings no data of its own.
 
 ## Deploy it
 
@@ -13,46 +13,37 @@ to the workspace:
 databricks auth login --host https://<your-workspace>.cloud.databricks.com --profile <profile>
 ```
 
-Then pick one of the two recipes. Each adds a **target** to `databricks.yml`; leave the existing `default`
-and `e2` targets alone, they are the live deployments.
+Then add a **target** to `databricks.yml` for your workspace. Leave the existing `default` and `e2` targets
+alone; they are the live deployments.
 
-### A. Demo workspace (generated data, fixes on)
+### A. Fixes on (a workspace you own the shares in)
 
-1. In `databricks.yml`, copy the whole `default:` target, **including its `resources:` block** (that is
-   where the `setup_demo` and `teardown_demo` jobs live), rename it, and change the top part:
+1. Copy the `default:` target, rename it, and set:
 
    ```yaml
    targets:
-     mydemo:                                          # your name for it
+     mine:                                            # your name for it
        workspace:
          host: https://<your-workspace>.cloud.databricks.com
        variables:
          sql_warehouse_id:
            lookup:
              warehouse: "<an existing warehouse name>"  # see "Picking the warehouse"
-         home_catalog: <a catalog you own>             # demo schemas are created here
-         analytics_catalog: pspd_demo_analytics        # second demo catalog, created if missing
-         catalogs: <home_catalog>,pspd_demo_analytics  # what the app reads: both catalogs above
-         analytics_storage: ""                         # only needed if the metastore has no default storage
-       resources:
-         jobs: ...                                     # copied unchanged from the default target
+         catalogs: <catalog>,<catalog>                 # what the app reads ("*" = every catalog)
+         share_prefix: <prefix>                        # which shares ("*" = all)
    ```
 
-2. Deploy, build the demo data, start the app:
+2. Deploy and start:
 
    ```bash
-   databricks bundle deploy          -t mydemo -p <profile>
-   databricks bundle run setup_demo  -t mydemo -p <profile>   # about 90 s; checks your permissions first
-   databricks bundle run app         -t mydemo -p <profile>   # prints the app URL
+   databricks bundle deploy  -t mine -p <profile>
+   databricks bundle run app -t mine -p <profile>   # prints the app URL
    ```
 
-Rerun `setup_demo` any time to reset the demo, which undoes any fixes tried in the app. To remove all of it:
-`databricks bundle run teardown_demo -t mydemo -p <profile> --params confirm=DELETE`.
-
-### B. Read-only over real data (no demo data, fixes off)
+### B. Read-only over real data (fixes off)
 
 1. Copy the `e2:` target, rename it, and set your host. It creates its own small warehouse (2X-Small, stops
-   after 10 idle minutes), sees every catalog and share the viewer can see, and has no demo jobs.
+   after 10 idle minutes) and sees every catalog and share the viewer can see.
 2. Deploy and start:
 
    ```bash
@@ -74,8 +65,8 @@ Attaching an existing warehouse needs CAN MANAGE on it. If you don't have that a
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `catalogs` | `test_frm_catalog,pspd_demo_analytics` | Catalogs the app may read. `"*"` = every catalog the viewer can see. |
-| `share_prefix` | `pspd_demo_` | Only shares (and principals) whose names start with this. `"*"` = all. |
+| `catalogs` | `test_frm_catalog,pspd_demo_analytics` | Catalogs the app may read. `"*"` = every catalog the viewer can see. Set this for your workspace. |
+| `share_prefix` | `pspd_demo_` | Only shares (and principals) whose names start with this. `"*"` = all. Set this for your workspace. |
 | `read_only` | `"false"` | `"true"` turns off every fix. Use it on workspaces with real data. |
 | `app_name` | `customs` | App name, which is also the URL prefix. Change it if the workspace already has a `customs` app. |
 
@@ -91,19 +82,8 @@ loading. Results are cached per viewer for 15 minutes; **Refresh** reloads strai
 
 ## Permissions
 
-**To run `setup_demo`** (it checks these first and lists anything missing before it changes anything):
-
-| Needed | Why |
-|---|---|
-| `CREATE SHARE` and `CREATE RECIPIENT` on the metastore | creates the 5 shares and 3 recipients |
-| Own `home_catalog`, or `USE CATALOG` + `CREATE SCHEMA` on it | creates the demo schemas and tables |
-| `CREATE CATALOG` on the metastore | creates the analytics catalog, if it doesn't exist yet |
-| Workspace admin *(optional)* | creates the 3 demo groups; without it, the setup skips groups and the rest still works |
-
-Shares and recipients are named per metastore, so set up the demo once per metastore.
-
 **To see the graph:** the app runs as whoever is viewing it, so each person only sees what Unity Catalog lets
-them see. To see the whole graph, a viewer must own the `pspd_demo_` shares or be a metastore admin. To run
+them see. To see a share's full picture, a viewer must own it or be a metastore admin. To run
 fixes, they also need the rights the fix uses (for example, ownership of the share). A viewer without
 enough rights gets a message saying what is missing, not an error.
 
@@ -112,9 +92,7 @@ enough rights gets a message saying what is missing, not an error.
 | Piece | File |
 |---|---|
 | The app (React + Node, Databricks AppKit) | `client/`, `server/server.ts`, `config/queries/*.obo.sql` |
-| `setup_demo` job | `seed/setup_demo.py` |
-| `teardown_demo` job | `seed/teardown_demo.py` |
-| Bundle config: app, jobs, targets | `databricks.yml` |
+| Bundle config: app and targets | `databricks.yml` |
 
 ## Changing the app
 

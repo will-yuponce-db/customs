@@ -1477,8 +1477,7 @@ export function ShareGraph({ nonce, scope, onChanged }: { nonce: string; scope: 
               <>
                 {' '}
                 This deployment looks at shares named <code>{scope.sharePrefix}*</code>; either none exist on this
-                metastore yet (the <code>setup_demo</code> job creates them), or you do not own them and are not a
-                metastore admin.
+                metastore, or you do not own them and are not a metastore admin.
               </>
             )}
           </Blank>
