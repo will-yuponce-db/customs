@@ -1,0 +1,126 @@
+# Customs: the whole Delta Sharing governance demo as one bundle.
+#
+#   databricks bundle deploy -t <target>         # app + setup/teardown jobs
+#   databricks bundle run setup_demo -t <target> # build (or reset) the demo data, shares, recipients, groups
+#   databricks bundle run app -t <target>        # start / redeploy the app
+#
+# Everything setup_demo creates is pspd_demo_-scoped generated data. See README.md.
+bundle:
+  name: customs
+
+variables:
+  app_name:
+    description: App name (and URL prefix). Must be unique in the workspace.
+    default: customs
+  sql_warehouse_id:
+    description: >-
+      SQL warehouse the app queries (on behalf of the viewer). Per target, give an ID, look one up by name
+      (lookup: {warehouse: "<name>"}), or create one in the target (see e2).
+  catalogs:
+    description: Catalogs the app may read, comma-separated. "*" = every catalog the viewer can see.
+    default: test_frm_catalog,pspd_demo_analytics
+  share_prefix:
+    description: Only shares (and principals, for the groups overlay) whose names start with this. "*" = all.
+    default: pspd_demo_
+  read_only:
+    description: '"true" turns off every fix (use on workspaces with data the app must not change).'
+    default: "false"
+  home_catalog:
+    description: setup_demo only. Existing catalog for the demo schemas (pspd_sharing_demo, pspd_demo_cargo, pspd_demo_reference).
+    default: test_frm_catalog
+  analytics_catalog:
+    description: setup_demo only. Second demo catalog, created if missing.
+    default: pspd_demo_analytics
+  analytics_storage:
+    description: MANAGED LOCATION for the analytics catalog. Leave empty to use the metastore default storage.
+    default: ""
+
+resources:
+  apps:
+    app:
+      name: ${var.app_name}
+      description: "Customs: what crosses the Delta Sharing boundary, and who let it"
+      source_code_path: ./
+      lifecycle:
+        started: true
+      # Every query and remediation runs as the signed-in viewer.
+      user_api_scopes:
+        - sql
+      config:
+        command: ["npm", "run", "start"]
+        env:
+          - name: DATABRICKS_WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: CATALOGS
+            value: ${var.catalogs}
+          - name: SHARE_PREFIX
+            value: ${var.share_prefix}
+          - name: READ_ONLY
+            value: ${var.read_only}
+      resources:
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.sql_warehouse_id}
+            permission: CAN_USE
+
+targets:
+  default:
+    default: true
+    workspace:
+      host: https://fe-sandbox-test-frm.cloud.databricks.com
+    variables:
+      sql_warehouse_id:
+        lookup:
+          warehouse: "Serverless Starter Warehouse"
+      analytics_storage: s3://test-frm-ext-s3-332745928618-xulkib/pspd_demo_analytics
+    # The demo-data jobs only exist on the demo target.
+    resources:
+      jobs:
+        setup_demo:
+          name: "[Customs] Set up or reset demo data"
+          description: Builds the demo tables, policies, groups, recipients and shares; rerun to reset the shares to the baseline.
+          max_concurrent_runs: 1
+          tasks:
+            - task_key: setup
+              notebook_task:
+                notebook_path: ./seed/setup_demo.py
+                base_parameters:
+                  home_catalog: ${var.home_catalog}
+                  analytics_catalog: ${var.analytics_catalog}
+                  analytics_storage: ${var.analytics_storage}
+
+        teardown_demo:
+          name: "[Customs] Tear down demo data"
+          description: "Drops every pspd_demo_ object setup_demo created. Requires --params confirm=DELETE."
+          max_concurrent_runs: 1
+          parameters:
+            - name: confirm
+              default: ""
+          tasks:
+            - task_key: teardown
+              notebook_task:
+                notebook_path: ./seed/teardown_demo.py
+                base_parameters:
+                  home_catalog: ${var.home_catalog}
+                  analytics_catalog: ${var.analytics_catalog}
+                  confirm: "{{job.parameters.confirm}}"
+
+  # Stress test on a big shared workspace with real data: read-only, every catalog and share the viewer
+  # can see. Do not run setup_demo here.
+  e2:
+    workspace:
+      host: https://e2-demo-field-eng.cloud.databricks.com
+    variables:
+      sql_warehouse_id: ${resources.sql_warehouses.customs.id}
+      catalogs: "*"
+      share_prefix: "*"
+      read_only: "true"
+    resources:
+      sql_warehouses:
+        customs:
+          name: customs-${workspace.current_user.short_name}
+          cluster_size: 2X-Small
+          max_num_clusters: 1
+          auto_stop_mins: 10
+          enable_serverless_compute: true
+          warehouse_type: PRO
